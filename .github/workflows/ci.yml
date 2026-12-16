@@ -16,6 +16,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # Ryuk removes leftover containers after the tests. The runner is thrown away after the job anyway,
+      # and skipping it saves an image pull from Docker Hub.
+      TESTCONTAINERS_RYUK_DISABLED: "true"
     steps:
       - uses: actions/checkout@v4
 
@@ -24,6 +28,23 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: maven
+
+      # Shared runners often hit Docker Hub's anonymous pull limit (429). Pull the same image from
+      # Google's Docker Hub mirror and tag it with its usual name, so Testcontainers finds it locally.
+      - name: Pull the test database image
+        run: |
+          docker pull mirror.gcr.io/library/postgres:17-alpine
+          docker tag mirror.gcr.io/library/postgres:17-alpine postgres:17-alpine
+
+      # The wrapper downloads Maven on first use. Retry, since one network blip shouldn't fail the build.
+      - name: Download Maven
+        run: |
+          for attempt in 1 2 3; do
+            ./mvnw -B -v && exit 0
+            echo "Maven download failed (attempt $attempt), retrying in 10 s"
+            sleep 10
+          done
+          exit 1
 
       # Testcontainers starts a real PostgreSQL on the runner's Docker for the integration tests.
       # The tests bring their own JWT secret, so CI needs no secrets.
@@ -46,6 +67,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Same Docker Hub limit as above: pull the base images from Google's mirror and tag them,
+      # so the build and Compose use the local copies.
+      - name: Pull base images
+        run: |
+          for image in library/postgres:17-alpine library/eclipse-temurin:21-jdk library/eclipse-temurin:21-jre docker/dockerfile:1; do
+            docker pull "mirror.gcr.io/$image"
+            docker tag "mirror.gcr.io/$image" "${image#library/}"
+          done
+
       - name: Check the compose file
         run: docker compose config --quiet
 
@@ -53,7 +83,7 @@ jobs:
       - name: Smoke test with Docker Compose
         run: |
           docker compose up -d --build
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             if curl -fs http://localhost:8080/actuator/health/readiness | grep -q UP; then
               echo "App is up"
               exit 0
