@@ -1,13 +1,14 @@
 package com.tortoise.common;
 
 import java.util.List;
+import java.util.function.Function;
+
+import org.springframework.data.domain.Page;
 
 public record PageResponse<T>(List<T> content, int page, int size, long totalElements, int totalPages) {
 
-    public static <T> PageResponse<T> of(List<T> all, int page, int size) {
-        int from = (int) Math.min((long) page * size, all.size());
-        int to = Math.min(from + size, all.size());
-        int totalPages = (int) Math.ceil((double) all.size() / size);
-        return new PageResponse<>(List.copyOf(all.subList(from, to)), page, size, all.size(), totalPages);
+    public static <E, T> PageResponse<T> from(Page<E> page, Function<E, T> mapper) {
+        return new PageResponse<>(page.getContent().stream().map(mapper).toList(),
+                page.getNumber(), page.getSize(), page.getTotalElements(), page.getTotalPages());
     }
 }

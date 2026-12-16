@@ -31,3 +31,9 @@ build/
 
 ### VS Code ###
 .vscode/
+
+### Personal files (CVs etc.) never belong in this repo ###
+*.tex
+
+### Local secrets (copy .env.example) ###
+.env

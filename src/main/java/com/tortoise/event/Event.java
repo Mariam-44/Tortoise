@@ -2,12 +2,27 @@ package com.tortoise.event;
 
 import java.time.Instant;
 
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+
 /**
- * Internal model. Never returned from the API directly: controllers map it to {@code EventResponse}.
+ * Internal model, mapped to the {@code events} table. Never returned from the API directly:
+ * controllers map it to {@code EventResponse}, which hides {@link #secretSeed} until the draw.
  */
+@Entity
+@Table(name = "events")
 public class Event {
 
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
+
     private String name;
     private String description;
     private String venue;
@@ -16,9 +31,27 @@ public class Event {
     private Instant registrationClosesAt;
     private Instant eventStartsAt;
     private Instant eventEndsAt;
+
+    @Enumerated(EnumType.STRING)
     private EventStatus status;
+
+    /** SHA-256 of {@link #secretSeed}, public from the moment the event is published. */
+    private String seedCommitment;
+
+    /** Random seed chosen at publish time and revealed only after the draw. */
+    private String secretSeed;
+
+    private Instant drawnAt;
+
+    /** The ORGANIZER who created the event. Only they (or an ADMIN) can change, publish, cancel or draw it. */
+    private Long organizerId;
+
     private Instant createdAt;
     private Instant updatedAt;
+
+    /** Optimistic locking: two organizers saving the same event at once can't overwrite each other. */
+    @Version
+    private long version;
 
     public boolean isRegistrationOpen(Instant now) {
         return status == EventStatus.PUBLISHED
@@ -26,26 +59,7 @@ public class Event {
                 && now.isBefore(registrationClosesAt);
     }
 
-    /** A detached copy, so changes can be validated before they touch the stored event. */
-    public Event copy() {
-        Event copy = new Event();
-        copy.id = id;
-        copy.name = name;
-        copy.description = description;
-        copy.venue = venue;
-        copy.totalSeats = totalSeats;
-        copy.registrationOpensAt = registrationOpensAt;
-        copy.registrationClosesAt = registrationClosesAt;
-        copy.eventStartsAt = eventStartsAt;
-        copy.eventEndsAt = eventEndsAt;
-        copy.status = status;
-        copy.createdAt = createdAt;
-        copy.updatedAt = updatedAt;
-        return copy;
-    }
-
     public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
 
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }
@@ -74,9 +88,23 @@ public class Event {
     public EventStatus getStatus() { return status; }
     public void setStatus(EventStatus status) { this.status = status; }
 
+    public String getSeedCommitment() { return seedCommitment; }
+    public void setSeedCommitment(String seedCommitment) { this.seedCommitment = seedCommitment; }
+
+    public String getSecretSeed() { return secretSeed; }
+    public void setSecretSeed(String secretSeed) { this.secretSeed = secretSeed; }
+
+    public Instant getDrawnAt() { return drawnAt; }
+    public void setDrawnAt(Instant drawnAt) { this.drawnAt = drawnAt; }
+
+    public Long getOrganizerId() { return organizerId; }
+    public void setOrganizerId(Long organizerId) { this.organizerId = organizerId; }
+
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 
     public Instant getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+
+    public long getVersion() { return version; }
 }

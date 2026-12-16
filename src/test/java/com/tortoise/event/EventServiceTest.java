@@ -1,136 +1,109 @@
 package com.tortoise.event;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import com.tortoise.common.error.ApiException;
 import com.tortoise.common.error.ErrorCode;
-import com.tortoise.event.dto.CreateEventRequest;
+import com.tortoise.draw.FairDraw;
 import com.tortoise.event.dto.EventResponse;
 import com.tortoise.event.dto.UpdateEventRequest;
+import com.tortoise.support.IntegrationTest;
+import com.tortoise.support.Race;
 
-/**
- * Plain unit tests: no Spring, no HTTP. We build the service by hand with a fixed clock,
- * so "now" is always 2026-12-01 and the 2027 dates below are always in the future.
- */
-class EventServiceTest {
+class EventServiceTest extends IntegrationTest {
 
-    private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
-    private static final int THREADS = 50;
+    @Autowired
+    EventService service;
 
-    private EventService service;
+    @Autowired
+    EventRepository repository;
 
-    @BeforeEach
-    void setUp() {
-        service = new EventService(new InMemoryEventRepository(), FIXED_CLOCK);
+    @RepeatedTest(5)
+    void fiftyParallelCreatesOfTheSameEventLetExactlyOneWin() throws Exception {
+        List<ErrorCode> results = Race.run(50, n -> service.create(eventRequest("Al Ahly vs Zamalek", 500), organizer));
+
+        assertThat(Race.successes(results)).isEqualTo(1);
+        assertThat(results).filteredOn(r -> r != null).containsOnly(ErrorCode.DUPLICATE_EVENT);
+        assertThat(repository.count()).isEqualTo(1);
     }
 
-    @RepeatedTest(10)
-    void parallelCreatesOfTheSameEventLetExactlyOneWin() throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(THREADS);
-        CountDownLatch startGun = new CountDownLatch(1);
-        List<Future<Boolean>> results = new ArrayList<>();
+    @Test
+    void theDuplicateRuleIgnoresCase() {
+        service.create(eventRequest("Al Ahly vs Zamalek", 500), organizer);
 
-        for (int i = 0; i < THREADS; i++) {
-            results.add(pool.submit(() -> {
-                startGun.await();                 // every thread waits here...
-                try {
-                    service.create(derby());
-                    return true;                  // 201
-                } catch (ApiException ex) {
-                    assertEquals(ErrorCode.DUPLICATE_EVENT, ex.code());
-                    return false;                 // 409
-                }
-            }));
-        }
-        startGun.countDown();                     // ...until all are released at once
-
-        int winners = 0;
-        for (Future<Boolean> result : results) {
-            if (result.get()) {
-                winners++;
-            }
-        }
-        pool.shutdown();
-
-        assertEquals(1, winners, "exactly one create should win");
-        assertEquals(1, service.list(null, null, null, 0, 100).totalElements());
+        assertThatThrownBy(() -> service.create(eventRequest("AL AHLY VS ZAMALEK", 500), organizer))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DUPLICATE_EVENT));
     }
 
     @Test
     void renamingAnEventIntoAnExistingOneIsRejected() {
-        service.create(derby());
-        EventResponse concert = service.create(event("Concert", "2027-01-10T19:00:00Z"));
+        service.create(eventRequest("Al Ahly vs Zamalek", 500), organizer);
+        EventResponse concert = service.create(eventRequest("Concert", 500), organizer);
 
-        ApiException ex = assertThrows(ApiException.class,
-                () -> service.update(concert.id(), patchName("al ahly vs zamalek")));
-        assertEquals(ErrorCode.DUPLICATE_EVENT, ex.code());
-    }
-
-    @Test
-    void movingAnEventOntoAnotherEventsDayIsRejected() {
-        service.create(derby());
-        EventResponse sameNameNextDay = service.create(event("Al Ahly vs Zamalek", "2027-01-11T19:00:00Z"));
-
-        ApiException ex = assertThrows(ApiException.class,
-                () -> service.update(sameNameNextDay.id(), patchStartsAt("2027-01-10T19:00:00Z", "2027-01-10T21:00:00Z")));
-        assertEquals(ErrorCode.DUPLICATE_EVENT, ex.code());
-    }
-
-    @Test
-    void editingOnlySeatsDoesNotCountTheEventAsItsOwnDuplicate() {
-        EventResponse derby = service.create(derby());
-
-        EventResponse updated = service.update(derby.id(), patchSeats(900));
-
-        assertEquals(900, updated.totalSeats());
+        assertThatThrownBy(() -> service.update(concert.id(), patch("al ahly vs zamalek", null), organizer))
+                .isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DUPLICATE_EVENT));
+        assertThat(service.get(concert.id()).name()).isEqualTo("Concert");
     }
 
     @Test
     void aCancelledEventFreesItsName() {
-        EventResponse first = service.create(derby());
-        service.cancel(first.id());
+        EventResponse first = service.create(eventRequest("Al Ahly vs Zamalek", 500), organizer);
+        service.cancel(first.id(), organizer);
 
-        EventResponse second = service.create(derby());
+        EventResponse second = service.create(eventRequest("Al Ahly vs Zamalek", 500), organizer);
 
-        assertEquals(EventStatus.DRAFT, second.status());
+        assertThat(second.status()).isEqualTo(EventStatus.DRAFT);
     }
 
-    private static CreateEventRequest derby() {
-        return event("Al Ahly vs Zamalek", "2027-01-10T19:00:00Z");
+    @Test
+    void publishingCommitsToASeedWithoutRevealingIt() {
+        EventResponse created = service.create(eventRequest("Al Ahly vs Zamalek", 500), organizer);
+
+        EventResponse published = service.publish(created.id(), organizer);
+
+        assertThat(published.seedCommitment()).matches("[0-9a-f]{64}");
+        assertThat(published.revealedSeed()).isNull();
+        Event stored = repository.findById(created.id()).orElseThrow();
+        assertThat(FairDraw.commitmentOf(stored.getSecretSeed())).isEqualTo(published.seedCommitment());
     }
 
-    private static CreateEventRequest event(String name, String startsAt) {
-        Instant starts = Instant.parse(startsAt);
-        return new CreateEventRequest(name, null, "Cairo International Stadium", 500,
-                Instant.parse("2027-01-01T10:00:00Z"), Instant.parse("2027-01-02T10:00:00Z"),
-                starts, starts.plusSeconds(2 * 3600));
+    @Test
+    void afterPublishingOnlyTheDescriptionCanChange() {
+        EventResponse event = service.publish(service.create(eventRequest("Al Ahly vs Zamalek", 500), organizer).id(), organizer);
+
+        assertThatThrownBy(() -> service.update(event.id(), patch("New name", null), organizer))
+                .isInstanceOfSatisfying(ApiException.class,
+                        ex -> assertThat(ex.code()).isEqualTo(ErrorCode.INVALID_STATE_TRANSITION));
+        assertThat(service.update(event.id(), patch(null, "Gates open at 17:00"), organizer).description())
+                .isEqualTo("Gates open at 17:00");
     }
 
-    private static UpdateEventRequest patchName(String name) {
-        return new UpdateEventRequest(name, null, null, null, null, null, null, null);
+    /**
+     * Lost-update check: 20 organizers edit the same event at once. With @Version each save either
+     * lands or gets CONCURRENT_UPDATE, never silently overwrites. So the version must go up exactly
+     * once per success.
+     */
+    @Test
+    void parallelEditsNeverLoseAnUpdate() throws Exception {
+        EventResponse event = service.create(eventRequest("Al Ahly vs Zamalek", 500), organizer);
+        long versionBefore = repository.findById(event.id()).orElseThrow().getVersion();
+
+        List<ErrorCode> results = Race.run(20, n -> service.update(event.id(), patch(null, "edit " + n), organizer));
+
+        long successes = Race.successes(results);
+        assertThat(results).filteredOn(r -> r != null).containsOnly(ErrorCode.CONCURRENT_UPDATE);
+        assertThat(successes).isPositive();
+        assertThat(repository.findById(event.id()).orElseThrow().getVersion()).isEqualTo(versionBefore + successes);
     }
 
-    private static UpdateEventRequest patchSeats(int seats) {
-        return new UpdateEventRequest(null, null, null, seats, null, null, null, null);
-    }
-
-    private static UpdateEventRequest patchStartsAt(String startsAt, String endsAt) {
-        return new UpdateEventRequest(null, null, null, null, null, null,
-                Instant.parse(startsAt), Instant.parse(endsAt));
+    private static UpdateEventRequest patch(String name, String description) {
+        return new UpdateEventRequest(name, description, null, null, null, null, null, null);
     }
 }

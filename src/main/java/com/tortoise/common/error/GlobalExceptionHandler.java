@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +35,13 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiError> handleApi(ApiException ex, HttpServletRequest request) {
         return build(ex.code().status(), ex.code().name(), ex.getMessage(), request, ex.fieldErrors());
+    }
+
+    /** Two requests edited the same row at once; @Version let the first one win and stopped the second. */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    ResponseEntity<ApiError> handleConcurrentUpdate(OptimisticLockingFailureException ex, HttpServletRequest request) {
+        return build(ErrorCode.CONCURRENT_UPDATE.status(), ErrorCode.CONCURRENT_UPDATE.name(),
+                "Someone else changed this at the same time. Reload it and try again", request, List.of());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
