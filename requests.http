@@ -1,222 +1,133 @@
-### Tortoise - Event API
-### Open in IntelliJ and click the green arrow next to each request.
-### Restarting the app wipes everything (in-memory storage), so run them top to bottom.
+### Tortoise: the whole flow, top to bottom, with logins.
+### Start the database (docker compose up db) and run the app from the IDE (dev profile).
+### The dev profile creates admin@tortoise.local / local-admin-pass-123. Tokens are saved automatically.
+### Registration opens 20 s after step 4 and closes 60 s after it. Wait between steps as the comments say.
 
-@base = http://localhost:8080
-
-### 1. Create an event -> 201 Created + Location header, status DRAFT
-POST {{base}}/events
+### 1. Admin logs in
+POST http://localhost:8080/auth/login
 Content-Type: application/json
 
-{
-  "name": "Al Ahly vs Zamalek",
-  "venue": "Cairo International Stadium",
-  "totalSeats": 500,
-  "registrationOpensAt": "2027-01-01T10:00:00Z",
-  "registrationClosesAt": "2027-01-02T10:00:00Z",
-  "eventStartsAt": "2027-01-10T19:00:00+02:00",
-  "eventEndsAt": "2027-01-10T21:00:00+02:00"
-}
+{ "email": "admin@tortoise.local", "password": "local-admin-pass-123" }
 
-### 2. Same name + venue + day (different letter case) -> 409 DUPLICATE_EVENT
-POST {{base}}/events
+> {% client.global.set("admin", response.body.accessToken); %}
+
+### 2. Someone signs up (every new account is a FAN), then the admin makes them an ORGANIZER
+< {% client.global.set("hostEmail", "host" + Date.now() + "@example.com"); %}
+POST http://localhost:8080/auth/register
 Content-Type: application/json
 
-{
-  "name": "AL AHLY VS ZAMALEK",
-  "venue": "cairo international stadium",
-  "totalSeats": 300,
-  "registrationOpensAt": "2027-01-01T10:00:00Z",
-  "registrationClosesAt": "2027-01-02T10:00:00Z",
-  "eventStartsAt": "2027-01-10T15:00:00Z",
-  "eventEndsAt": "2027-01-10T17:00:00Z"
-}
+{ "email": "{{hostEmail}}", "password": "host-password-1", "displayName": "Host" }
 
-### 3. Field validation -> 400 VALIDATION_FAILED (totalSeats must be >= 1)
-POST {{base}}/events
-Content-Type: application/json
+> {% client.global.set("hostId", response.body.userId); %}
 
-{
-  "name": "Coding workshop",
-  "venue": "Hall A",
-  "totalSeats": 0,
-  "registrationOpensAt": "2027-02-01T10:00:00Z",
-  "registrationClosesAt": "2027-02-02T10:00:00Z",
-  "eventStartsAt": "2027-02-10T10:00:00Z",
-  "eventEndsAt": "2027-02-10T12:00:00Z"
-}
-
-### 4. Date rules -> 400 (registration must close 24h before start; end must be after start)
-POST {{base}}/events
-Content-Type: application/json
-
-{
-  "name": "Coding workshop",
-  "venue": "Hall A",
-  "totalSeats": 30,
-  "registrationOpensAt": "2027-02-05T10:00:00Z",
-  "registrationClosesAt": "2027-02-09T10:00:00Z",
-  "eventStartsAt": "2027-02-09T19:00:00Z",
-  "eventEndsAt": "2027-02-09T18:00:00Z"
-}
-
-### 5. Date in the past -> 400 "must be in the future"
-POST {{base}}/events
-Content-Type: application/json
-
-{
-  "name": "Old concert",
-  "venue": "Opera House",
-  "totalSeats": 100,
-  "registrationOpensAt": "2020-01-01T10:00:00Z",
-  "registrationClosesAt": "2027-02-02T10:00:00Z",
-  "eventStartsAt": "2027-02-10T10:00:00Z",
-  "eventEndsAt": "2027-02-10T12:00:00Z"
-}
-
-### 6. Malformed date -> 400 MALFORMED_REQUEST
-POST {{base}}/events
-Content-Type: application/json
-
-{
-  "name": "Coding workshop",
-  "venue": "Hall A",
-  "totalSeats": 30,
-  "registrationOpensAt": "tomorrow"
-}
-
-### 7. Get one event -> 200
-GET {{base}}/events/1
-
-### 8. Event that doesn't exist -> 404 EVENT_NOT_FOUND
-GET {{base}}/events/999
-
-### 9. List with date filter and paging -> 200
-GET {{base}}/events?from=2027-01-01&to=2027-01-31&page=0&size=5
-
-### 10. No matches -> 200 with an empty list (not 404!)
-GET {{base}}/events?from=2030-01-01
-
-### 11. Bad paging -> 400
-GET {{base}}/events?page=-1&size=500
-
-### 12. Bad status value -> 400
-GET {{base}}/events?status=banana
-
-### 13. Edit a DRAFT event (any field) -> 200
-PATCH {{base}}/events/1
-Content-Type: application/json
-
-{
-  "totalSeats": 600,
-  "description": "Derby day"
-}
 ###
-PATCH {{base}}/events/1
+PATCH http://localhost:8080/admin/users/{{hostId}}/role
+Authorization: Bearer {{admin}}
+Content-Type: application/json
+
+{ "role": "ORGANIZER" }
+
+### 3. The organizer logs in again, so the new role is in their token
+POST http://localhost:8080/auth/login
+Content-Type: application/json
+
+{ "email": "{{hostEmail}}", "password": "host-password-1" }
+
+> {% client.global.set("host", response.body.accessToken); %}
+
+### 4. Create an event. Dates are computed from "now".
+< {%
+    const now = Date.now();
+    const iso = ms => new Date(now + ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+    request.variables.set("opens", iso(20_000));
+    request.variables.set("closes", iso(60_000));
+    request.variables.set("starts", iso(26 * 3600_000));
+    request.variables.set("ends", iso(28 * 3600_000));
+    request.variables.set("name", "Derby " + now);
+%}
+POST http://localhost:8080/events
+Authorization: Bearer {{host}}
 Content-Type: application/json
 
 {
-  "status": "PUBLISHED"
-}
-
-
-### 14. Publish -> 200, status PUBLISHED
-POST {{base}}/events/1/publish
-
-### 15. Publish again -> 409 INVALID_STATE_TRANSITION
-POST {{base}}/events/1/publish
-
-### 16. Change seats after publishing -> 409 (only description may change)
-PATCH {{base}}/events/1
-Content-Type: application/json
-
-{
-  "totalSeats": 50
-}
-
-### 17. Change description after publishing -> 200
-PATCH {{base}}/events/1
-Content-Type: application/json
-
-{
-  "description": "Gates open at 5 PM"
-}
-
-### 18. Cancel (soft delete, data is kept) -> 200, status CANCELLED
-POST {{base}}/events/1/cancel
-
-### 19. Cancel again -> 409
-POST {{base}}/events/1/cancel
-
-### 20. There is no DELETE -> 405 METHOD_NOT_ALLOWED
-DELETE {{base}}/events/1
-
-### ---------- Review fixes (run after the requests above) ----------
-### Note: the 409 in #2 still used up id 2, just like a database sequence skips a number
-### when an insert fails. So the new "Derby" below gets id 3 and "Concert" gets id 4.
-
-### 21. Create "Derby" again -> 201, id 3 (allowed: event 1 is CANCELLED, so the name is free again)
-POST {{base}}/events
-Content-Type: application/json
-
-{
-  "name": "Al Ahly vs Zamalek",
+  "name": "{{name}}",
   "venue": "Cairo International Stadium",
-  "totalSeats": 500,
-  "registrationOpensAt": "2027-01-01T10:00:00Z",
-  "registrationClosesAt": "2027-01-02T10:00:00Z",
-  "eventStartsAt": "2027-01-10T19:00:00Z",
-  "eventEndsAt": "2027-01-10T21:00:00Z"
+  "totalSeats": 1,
+  "registrationOpensAt": "{{opens}}",
+  "registrationClosesAt": "{{closes}}",
+  "eventStartsAt": "{{starts}}",
+  "eventEndsAt": "{{ends}}"
 }
 
-### 22. Try to sneak a status change into PATCH -> 400 VALIDATION_FAILED, hint to use /publish or /cancel
-PATCH {{base}}/events/3
+> {% client.global.set("id", response.body.id); %}
+
+### 5. Without a token -> 401 UNAUTHORIZED
+POST http://localhost:8080/events/{{id}}/publish
+
+### 6. Publish: note seedCommitment (public) and revealedSeed (null until the draw)
+POST http://localhost:8080/events/{{id}}/publish
+Authorization: Bearer {{host}}
+
+### 7. Two fans sign up
+POST http://localhost:8080/auth/register
 Content-Type: application/json
 
-{
-  "status": "PUBLISHED"
-}
+{ "email": "mariam{{$timestamp}}@example.com", "password": "fan-password-1", "displayName": "Mariam" }
 
-### 23. Any unknown field is rejected, e.g. the typo "totalSeat" on create -> 400
-POST {{base}}/events
+> {% client.global.set("mariam", response.body.accessToken); %}
+
+###
+POST http://localhost:8080/auth/register
 Content-Type: application/json
 
-{
-  "name": "Concert",
-  "venue": "Cairo International Stadium",
-  "totalSeat": 100,
-  "registrationOpensAt": "2027-01-01T10:00:00Z",
-  "registrationClosesAt": "2027-01-02T10:00:00Z",
-  "eventStartsAt": "2027-01-10T15:00:00Z",
-  "eventEndsAt": "2027-01-10T17:00:00Z"
-}
+{ "email": "omar{{$timestamp}}@example.com", "password": "fan-password-1", "displayName": "Omar" }
 
-### 24. Create "Concert" at the same venue and day -> 201, id 4 (different name, no conflict)
-POST {{base}}/events
+> {% client.global.set("omar", response.body.accessToken); %}
+
+### 8. A fan can't publish someone else's event -> 403 FORBIDDEN
+POST http://localhost:8080/events/{{id}}/publish
+Authorization: Bearer {{mariam}}
+
+### --- wait until 20 s after step 4 ---
+
+### 9. Both fans enter -> 201
+POST http://localhost:8080/events/{{id}}/entries
+Authorization: Bearer {{mariam}}
+
+###
+POST http://localhost:8080/events/{{id}}/entries
+Authorization: Bearer {{omar}}
+
+### 10. Entering twice -> 409 ALREADY_REGISTERED. Keep clicking: after 5 tries in a minute -> 429 RATE_LIMITED
+POST http://localhost:8080/events/{{id}}/entries
+Authorization: Bearer {{mariam}}
+
+### --- wait until 60 s after step 4 ---
+
+### 11. Draw (organizer) -> 1 WON, 1 WAITLISTED, seed revealed
+POST http://localhost:8080/events/{{id}}/draw
+Authorization: Bearer {{host}}
+
+### 12. Public draw record: check sha256(revealedSeed) == seedCommitment with any SHA-256 tool
+GET http://localhost:8080/events/{{id}}/draw
+
+### 13. My entry: status, rank and drawScore
+GET http://localhost:8080/events/{{id}}/entries/me
+Authorization: Bearer {{mariam}}
+
+### 14. Confirm my seat (200 if I WON, 409 if I'm WAITLISTED)
+POST http://localhost:8080/events/{{id}}/entries/me/confirm
+Authorization: Bearer {{mariam}}
+
+### 15. Who am I?
+GET http://localhost:8080/auth/me
+Authorization: Bearer {{mariam}}
+
+### 16. Wrong password -> 401 INVALID_CREDENTIALS (11 quick tries from one IP -> 429)
+POST http://localhost:8080/auth/login
 Content-Type: application/json
 
-{
-  "name": "Concert",
-  "venue": "Cairo International Stadium",
-  "totalSeats": 100,
-  "registrationOpensAt": "2027-01-01T10:00:00Z",
-  "registrationClosesAt": "2027-01-02T10:00:00Z",
-  "eventStartsAt": "2027-01-10T15:00:00Z",
-  "eventEndsAt": "2027-01-10T17:00:00Z"
-}
+{ "email": "admin@tortoise.local", "password": "wrong-password" }
 
-### 25. Rename "Concert" into "Derby" -> 409 DUPLICATE_EVENT
-PATCH {{base}}/events/4
-Content-Type: application/json
-
-{
-  "name": "al ahly vs zamalek"
-}
-
-### 26. Change only the seats of "Derby" -> 200 (an event is never its own duplicate)
-PATCH {{base}}/events/3
-Content-Type: application/json
-
-{
-  "totalSeats": 900
-}
+### 17. Health (readiness probe)
+GET http://localhost:8080/actuator/health/readiness

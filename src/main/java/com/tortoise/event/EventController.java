@@ -7,6 +7,8 @@ import jakarta.validation.Valid;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -21,6 +23,7 @@ import com.tortoise.common.PageResponse;
 import com.tortoise.event.dto.CreateEventRequest;
 import com.tortoise.event.dto.EventResponse;
 import com.tortoise.event.dto.UpdateEventRequest;
+import com.tortoise.security.Actor;
 
 /**
  * HTTP in, HTTP out. No business rules here: those live in {@link EventService}.
@@ -36,8 +39,9 @@ public class EventController {
     }
 
     @PostMapping
-    public ResponseEntity<EventResponse> create(@Valid @RequestBody CreateEventRequest request) {
-        EventResponse created = service.create(request);
+    public ResponseEntity<EventResponse> create(@Valid @RequestBody CreateEventRequest request,
+                                                @AuthenticationPrincipal Jwt jwt) {
+        EventResponse created = service.create(request, Actor.from(jwt));
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}")
                 .buildAndExpand(created.id())
@@ -61,17 +65,18 @@ public class EventController {
     }
 
     @PatchMapping("/{id}")
-    public EventResponse update(@PathVariable Long id, @Valid @RequestBody UpdateEventRequest request) {
-        return service.update(id, request);
+    public EventResponse update(@PathVariable Long id, @Valid @RequestBody UpdateEventRequest request,
+                                @AuthenticationPrincipal Jwt jwt) {
+        return service.update(id, request, Actor.from(jwt));
     }
 
     @PostMapping("/{id}/publish")
-    public EventResponse publish(@PathVariable Long id) {
-        return service.publish(id);
+    public EventResponse publish(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        return service.publish(id, Actor.from(jwt));
     }
 
     @PostMapping("/{id}/cancel")
-    public EventResponse cancel(@PathVariable Long id) {
-        return service.cancel(id);
+    public EventResponse cancel(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        return service.cancel(id, Actor.from(jwt));
     }
 }

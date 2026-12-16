@@ -5,6 +5,10 @@ import java.time.Instant;
 import com.tortoise.event.Event;
 import com.tortoise.event.EventStatus;
 
+/**
+ * @param seedCommitment SHA-256 of the draw seed, published before registration closes
+ * @param revealedSeed   the seed itself, shown only once the draw has run, so anyone can re-check it
+ */
 public record EventResponse(
         Long id,
         String name,
@@ -17,6 +21,10 @@ public record EventResponse(
         Instant eventEndsAt,
         EventStatus status,
         boolean registrationOpen,
+        String seedCommitment,
+        String revealedSeed,
+        Instant drawnAt,
+        Long organizerId,
         Instant createdAt,
         Instant updatedAt) {
 
@@ -33,6 +41,10 @@ public record EventResponse(
                 event.getEventEndsAt(),
                 event.getStatus(),
                 event.isRegistrationOpen(now),
+                event.getSeedCommitment(),
+                event.getStatus() == EventStatus.DRAWN ? event.getSecretSeed() : null,
+                event.getDrawnAt(),
+                event.getOrganizerId(),
                 event.getCreatedAt(),
                 event.getUpdatedAt());
     }
